@@ -1,0 +1,27 @@
+# Facts shown on the web page, its PDF and the slides. The words live in page.md and slides.md.
+# After editing, run: uv run --with markdown python portfolio/build.py
+
+title = "Westgate Teams: Production & Payroll Automation"
+tagline = "Checks each day's housekeeping production, holds anything unusual for a person, and prepares weekly payroll totals."
+author = "Karla"
+role = "Capstone project · Data Analytics with AI"
+program = "Rollins College DTAC · Fall 2026"
+accent = "#1f5f8b"
+talk_minutes = 5
+
+pipeline = [
+  "Supervisor entries arrive",
+  "Log the file and its hash",
+  "Land raw entries",
+  "Mask names and IDs",
+  "Check and load to SQL",
+  "Z-score per team",
+  "A person reviews holds",
+  "Payroll totals and dashboard",
+]
+
+[links]
+app = ""
+repo = "https://github.com/Rollins-College-DTAC/Karla-Project"
+video = ""
+linkedin = ""
