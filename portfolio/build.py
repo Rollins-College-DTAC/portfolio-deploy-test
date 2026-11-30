@@ -75,6 +75,7 @@ SLIDES = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}} · slides</title>
+<link rel="stylesheet" href="{{katex}}/katex.min.css">
 <link rel="stylesheet" href="{{reveal}}/dist/reveal.css">
 <link rel="stylesheet" href="{{reveal}}/dist/theme/white.css">
 <link rel="stylesheet" href="slides.css">
@@ -85,11 +86,51 @@ SLIDES = """<!doctype html>
 {{slides}}
 </div></div>
 <div class="deck-footer">{{author}} · {{title}}</div>
+<script src="{{katex}}/katex.min.js"></script>
+<script src="{{katex}}/contrib/auto-render.min.js"></script>
 <script src="{{reveal}}/dist/reveal.js"></script>
 <script src="{{reveal}}/plugin/notes/notes.js"></script>
-<script src="{{reveal}}/plugin/math/math.js"></script>
 <script>
-Reveal.initialize({hash: true, slideNumber: "c/t", width: 1280, height: 720, plugins: [RevealNotes, RevealMath.KaTeX]});
+// Formulas are drawn before reveal.js starts, from the same pinned KaTeX as the page, so the
+// PDF print never waits on a download (reveal's math plugin fetches katex@latest at startup).
+renderMathInElement(document.querySelector(".slides"), {delimiters: [{left: "$$", right: "$$", display: true}, {left: "\\\\(", right: "\\\\)", display: false}]});
+Reveal.initialize({hash: true, slideNumber: "c/t", width: 1280, height: 720, plugins: [RevealNotes]});
+</script>
+</body>
+</html>
+"""
+
+
+# The slides PDF is printed from this plain page (one 16:9 page per slide, no reveal.js), because
+# reveal's own print mode lays slides out asynchronously and headless Chrome can print too early.
+SLIDES_PRINT = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="{{katex}}/katex.min.css">
+<link rel="stylesheet" href="slides.css">
+<style>
+:root { --accent: {{accent}}; }
+@page { size: 13.333in 7.5in; margin: 0; }
+html, body { margin: 0; }
+.reveal .slides > section {
+  box-sizing: border-box; width: 13.333in; height: 7.5in; padding: 0.7in 0.9in;
+  display: flex; flex-direction: column; justify-content: center; overflow: hidden; break-after: page;
+}
+.reveal h1, .reveal h2 { margin: 0 0 .5em; font-weight: 700; line-height: 1.2; }
+.reveal p { margin: .4em 0; }
+.reveal .katex-display { text-align: center; }
+.reveal aside.notes { display: none; }
+</style>
+</head>
+<body>
+<div class="reveal"><div class="slides">
+{{slides}}
+</div></div>
+<script src="{{katex}}/katex.min.js"></script>
+<script src="{{katex}}/contrib/auto-render.min.js"></script>
+<script>
+renderMathInElement(document.body, {delimiters: [{left: "$$", right: "$$", display: true}, {left: "\\\\(", right: "\\\\)", display: false}]});
 </script>
 </body>
 </html>
@@ -163,11 +204,20 @@ def find_browser():
     return None
 
 
-def print_pdf(browser, url, out):
-    subprocess.run([browser, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer",
-                    "--print-to-pdf-no-header", "--virtual-time-budget=20000",
-                    "--run-all-compositor-stages-before-draw", f"--print-to-pdf={out}", url],
-                   check=True, capture_output=True, timeout=180)
+def pdf_pages(path):
+    return len(re.findall(rb"/Type\s*/Page[^s]", path.read_bytes())) if path.is_file() else 0
+
+
+def print_pdf(browser, url, out, expected=1):
+    """Print with headless Chrome; try once more with longer to load if pages are missing."""
+    for budget in (20000, 60000):
+        subprocess.run([browser, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer",
+                        "--print-to-pdf-no-header", f"--virtual-time-budget={budget}",
+                        "--run-all-compositor-stages-before-draw", f"--print-to-pdf={out}", url],
+                       check=True, capture_output=True, timeout=180)
+        if pdf_pages(out) >= expected:
+            return None
+    return f"{out.name} has {pdf_pages(out)} page(s), expected {expected}; the HTML version is fine to use"
 
 
 def main():
@@ -197,16 +247,21 @@ def main():
     (out / "slides.html").write_text(fill(SLIDES, {**values, "slides": deck}), encoding="utf-8")
     print(f"Wrote {out / 'index.html'} and {out / 'slides.html'} ({count} slides)")
 
+    warnings = check(site, page, slides, count)
     if args.pdf:
         browser = find_browser()
         if not browser:
             print("No Chrome or Edge found, so no PDFs; GitHub Actions makes them when you push.")
         else:
-            print_pdf(browser, (out / "index.html").as_uri(), out / "case-study.pdf")
-            print_pdf(browser, (out / "slides.html").as_uri() + "?print-pdf", out / "slides.pdf")
-            print(f"Wrote {out / 'case-study.pdf'} and {out / 'slides.pdf'}")
+            printable = out / "_slides-print.html"
+            printable.write_text(fill(SLIDES_PRINT, {**values, "slides": deck}), encoding="utf-8")
+            problems = [print_pdf(browser, (out / "index.html").as_uri(), out / "case-study.pdf"),
+                        print_pdf(browser, printable.as_uri(), out / "slides.pdf", count)]
+            printable.unlink()
+            warnings += [p for p in problems if p]
+            print(f"Wrote {out / 'case-study.pdf'} ({pdf_pages(out / 'case-study.pdf')} pages) and "
+                  f"{out / 'slides.pdf'} ({pdf_pages(out / 'slides.pdf')} pages)")
 
-    warnings = check(site, page, slides, count)
     for warning in warnings:
         print(f"  check: {warning}")
     return 0
